@@ -1,37 +1,24 @@
 """
 Enquête ; Le code - Team 2
-1) Compare la trace de la clé USB aux 5 empreintes du carnet (OpenCV).
-2) Si un score depasse le seuil -> dechiffre le message Vigenère avec la clé du coupable.
-3) Sinon -> faux doigt -> reponse INCONNU.
+Compare la trace de la clé USB à toutes les empreintes listées dans empreintes.csv.
+Si un score depasse le seuil -> dechiffre le message Vigenère avec la clé du coupable.
+Sinon -> faux doigt -> INCONNU.
 """
+import csv
 import os
 import cv2
 
-DOSSIER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "image")
+BASE = os.path.dirname(os.path.abspath(__file__))
+DOSSIER = os.path.join(BASE, "image")
 SEUIL = 0.60
-
 TRACE = "ndzkuwhz.png"
-EMPREINTES = {
-    "Team 2 (SAFRAN)":   "cnujoapa.png",
-    "Team 19 (ORANGER)": "rmghhnqa.png",
-    "Team 30 (JASMIN)":  "qvcspylq.png",
-    "Team 45 (MELEZE)":  "rciesdms.png",
-    "Team 7 (NOISETTE)": "veytuvlk.png",
-}
-CLES = {
-    "Team 2 (SAFRAN)":   "SAFRAN",
-    "Team 19 (ORANGER)": "ORANGER",
-    "Team 30 (JASMIN)":  "JASMIN",
-    "Team 45 (MELEZE)":  "MELEZE",
-    "Team 7 (NOISETTE)": "NOISETTE",
-}
+
 MESSAGE = """HM PDFA PZHIT RPKM, MDXLT NWHV SI
 WDXXEIPMMDY UEIRLY. AP DVRX WOYPB, RFC. PY
 RZLI VHX EXHQ."""
 
 
 def charger(nom):
-    """Charge une image en niveaux de gris depuis le dossier image/."""
     chemin = os.path.join(DOSSIER, nom)
     img = cv2.imread(chemin, 0)
     if img is None:
@@ -40,7 +27,6 @@ def charger(nom):
 
 
 def score(trace, empreinte):
-    """Score de ressemblance (programme fourni par l'enseignant)."""
     t = cv2.resize(trace, None, fx=0.5, fy=0.5)
     e = cv2.resize(empreinte, None, fx=0.5, fy=0.5)
     h, w = t.shape
@@ -55,7 +41,6 @@ def score(trace, empreinte):
 
 
 def vigenere_dechiffre(texte, cle):
-    """Dechiffre Vigenère. Seules les lettres avancent dans la clé."""
     out, i = [], 0
     for c in texte:
         if c.isalpha():
@@ -66,35 +51,57 @@ def vigenere_dechiffre(texte, cle):
     return "".join(out)
 
 
+def lire_csv():
+    """Lit empreintes.csv. Un meme doublon (meme team + meme cle) est ignore."""
+    vus, lignes = set(), []
+    with open(os.path.join(BASE, "empreintes.csv"), newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            cle_unique = (row["team"].strip(), row["cle"].strip().upper())
+            if cle_unique in vus:
+                continue
+            vus.add(cle_unique)
+            lignes.append({
+                "team": row["team"].strip(),
+                "cle": row["cle"].strip().upper(),
+                "fichier": row["fichier"].strip(),
+            })
+    return lignes
+
+
 if __name__ == "__main__":
-    # --- 1. Scores ---
     trace = charger(TRACE)
-    scores = {n: score(trace, charger(f)) for n, f in EMPREINTES.items()}
+    resultats = []
+    for l in lire_csv():
+        try:
+            s = score(trace, charger(l["fichier"]))
+        except FileNotFoundError as e:
+            print("ATTENTION :", e)
+            continue
+        resultats.append((s, l))
 
-    print("Scores :")
-    for n, s in sorted(scores.items(), key=lambda x: -x[1]):
-        print(f"  {n:20s} {s:.3f}")
+    resultats.sort(key=lambda x: -x[0])
 
-    # --- 2. Decision ---
-    coupable, meilleur = max(scores.items(), key=lambda x: x[1])
+    print(f"Scores ({len(resultats)} empreintes, seuil {SEUIL}) :")
+    for s, l in resultats:
+        marque = "  <-- au-dessus du seuil" if s > SEUIL else ""
+        print(f"  Team {l['team']:>3} ({l['cle']:9s}) {s:.3f}{marque}")
+
+    meilleur, coupable = resultats[0]
     if meilleur <= SEUIL:
         print(f"\nAucun score > {SEUIL} : faux doigt. Reponse : INCONNU")
     else:
-        texte = vigenere_dechiffre(MESSAGE, CLES[coupable])
-        print(f"\nCoupable : {coupable} ({meilleur:.3f})")
-        print(texte)
+        print(f"\nCoupable probable : Team {coupable['team']} ({coupable['cle']}) - {meilleur:.3f}")
+        # faux jumeau : un autre score proche mais plus bas
+        if len(resultats) > 1:
+            s2, l2 = resultats[1]
+            if s2 > 0.4:
+                print(f"Faux jumeau possible : Team {l2['team']} ({l2['cle']}) - {s2:.3f}")
+        texte = vigenere_dechiffre(MESSAGE, coupable["cle"]).replace("\n", " ")
+        print("Message dechiffre :", texte)
 
-    # --- 3. Verification du programme : auto-comparaison (doit valoir ~1.0) ---
-    print("\nVerification (auto-comparaison) :")
-    for nom, f in EMPREINTES.items():
-        img = charger(f)
-        print(f"  {nom}: {score(img, img):.3f}")
-
-    # --- 4. Controle croise : essai des 5 clés sur le message ---
-    print("\nEssai des 5 clés du carnet sur le message :")
-    for n, k in CLES.items():
-        print(f"  {k:9s} -> {vigenere_dechiffre(MESSAGE, k).replace(chr(10), ' ')}")
-
-    # Cle retrouvee par texte connu ("LE CODE EST" en fin de phrase)
-    print("\nCle retrouvee par texte connu : PEUPLIER (absente du carnet)")
-    print("  ->", vigenere_dechiffre(MESSAGE, "PEUPLIER").replace("\n", " "))
+    # Controle croise : quelle cle du CSV donne un message lisible ?
+    print("\nEssai de toutes les cles du CSV :")
+    for l in lire_csv():
+        t = vigenere_dechiffre(MESSAGE, l["cle"]).replace("\n", " ")
+        if "LE CODE EST" in t:
+            print(f"  CLE VALIDE : {l['cle']} (Team {l['team']}) -> {t}")
